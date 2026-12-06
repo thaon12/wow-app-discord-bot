@@ -23,9 +23,8 @@
  * Weeks are matched between the two tabs by their date range. Weeks that have
  * already ended are hidden, and the next 4 weeks are shown.
  *
- * .env settings (the tabs' "Publish to web" CSV links, kept out of GitHub):
- *   SCHEDULE_TUE_CSV_URL  Bench-Tue link
- *   SCHEDULE_WED_CSV_URL  Bench-Wed link
+ * .env setting (kept out of GitHub):
+ *   SCHEDULE_SCRIPT_URL  Web app URL of the sheet's BenchFeed.gs Apps Script
  *
  * Needs Node 18 or newer (uses the built-in fetch).
  */
@@ -34,15 +33,12 @@ const fs = require('fs');
 const path = require('path');
 const { EmbedBuilder, SlashCommandBuilder, MessageFlags } = require('discord.js');
 
-const TUE_URL = process.env.SCHEDULE_TUE_CSV_URL;
-const WED_URL = process.env.SCHEDULE_WED_CSV_URL;
+const SCRIPT_URL = process.env.SCHEDULE_SCRIPT_URL;
 
 const CONFIG_FILE = path.join(__dirname, 'bench-config.json');
 const DEFAULT_HOURS = 24;
 const DEFAULT_TITLE = 'Bench and absences';
 const DEFAULT_FOOTER = 'Last updated';
-const LINE_COLUMN = 28; // column AC
-const NOTE_COLUMN = 29; // column AD, special note shown under the names
 const MAX_WEEKS = 4;
 const BLANK = '\u200b';
 // Discord doesn't allow setting the space between columns, so the Tue/Thu
@@ -78,32 +74,6 @@ function updateGuildConfig(guildId, changes) {
   return config[guildId];
 }
 
-// ─── CSV ─────────────────────────────────────────────────────────────────────
-
-// Small CSV parser that handles quoted cells with commas or line breaks.
-function parseCsv(text) {
-  const rows = [];
-  let row = [];
-  let cell = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inQuotes) {
-      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
-      else if (ch === '"') inQuotes = false;
-      else cell += ch;
-    } else if (ch === '"') inQuotes = true;
-    else if (ch === ',') { row.push(cell); cell = ''; }
-    else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && text[i + 1] === '\n') i++;
-      row.push(cell); rows.push(row); row = []; cell = '';
-    } else cell += ch;
-  }
-  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
-  return rows;
-}
-
 // ─── Dates ───────────────────────────────────────────────────────────────────
 
 // Turns the end of "12/29 - 1/4" into a Date, picking the year closest to today
@@ -133,33 +103,41 @@ function splitLine(line) {
   return { week: parts[0], names: parts.slice(1) };
 }
 
-// Returns the tab's weeks in sheet order, as { week, names }.
-async function loadTab(url) {
-  // Google serves published sheets from several cached copies, and they don't
-  // all update at the same moment. A unique value on the end of the link and
-  // a no-cache header ask for a fresh copy every time.
-  const fresh = `${url}${url.includes('?') ? '&' : '?'}nocache=${Date.now()}`;
-  const res = await fetch(fresh, { headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' } });
-  if (!res.ok) throw new Error(`Sheet fetch failed: ${res.status} ${res.statusText}`);
-  const rows = parseCsv(await res.text());
-
+// Turns one tab's rows ({ line, note } from columns AC and AD) into its weeks
+// in sheet order, as { week, names }.
+function parseTab(rows = []) {
   const seen = new Set();
   const weeks = [];
-  for (const r of rows) {
-    const parsed = splitLine(r[LINE_COLUMN] ?? '');
+  for (const { line, note } of rows) {
+    const parsed = splitLine(line ?? '');
     if (!parsed || seen.has(parsed.week)) continue;
     seen.add(parsed.week);
     // The note shows as typed, so any formatting (like *italics*) comes from
     // the cell. Each line of the note becomes its own line in the embed.
-    const noteLines = (r[NOTE_COLUMN] ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const noteLines = (note ?? '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
     parsed.names.push(...noteLines);
     weeks.push(parsed);
   }
   return weeks;
 }
 
+// Asks the sheet's Apps Script (BenchFeed.gs) for both tabs. It reads the
+// sheet live, so edits show up on the next refresh.
+async function fetchTabs() {
+  const res = await fetch(SCRIPT_URL);
+  if (!res.ok) throw new Error(`Sheet script failed: ${res.status} ${res.statusText}`);
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`Sheet script didn't return data (check its deployment access is "Anyone"): ${text.slice(0, 200)}`);
+  }
+}
+
 async function loadWeeks() {
-  const [tue, wed] = await Promise.all([loadTab(TUE_URL), loadTab(WED_URL)]);
+  const data = await fetchTabs();
+  const tue = parseTab(data.tue);
+  const wed = parseTab(data.wed);
   const tueByWeek = new Map(tue.map((w) => [w.week, w.names]));
   const wedByWeek = new Map(wed.map((w) => [w.week, w.names]));
   const now = new Date();
@@ -282,8 +260,8 @@ function scheduleNext(client, guildId) {
 }
 
 function attachBenchSchedule(client) {
-  if (!TUE_URL || !WED_URL) {
-    console.log('[bench] SCHEDULE_TUE_CSV_URL or SCHEDULE_WED_CSV_URL missing from .env, /bench won\'t be able to read the sheet');
+  if (!SCRIPT_URL) {
+    console.log('[bench] SCHEDULE_SCRIPT_URL missing from .env, /bench won\'t be able to read the sheet');
   }
   client.once('ready', () => {
     // Pick up where each server left off. Anything overdue updates right away.
@@ -339,9 +317,9 @@ async function handleBenchCommand(interaction) {
     return;
   }
 
-  if (!TUE_URL || !WED_URL) {
+  if (!SCRIPT_URL) {
     await interaction.reply({
-      content: '❌ The sheet links are missing. Add SCHEDULE_TUE_CSV_URL and SCHEDULE_WED_CSV_URL to the bot\'s .env and restart it.',
+      content: '❌ The sheet link is missing. Add SCHEDULE_SCRIPT_URL to the bot\'s .env and restart it.',
       flags: MessageFlags.Ephemeral,
     });
     return;
