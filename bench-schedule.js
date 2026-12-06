@@ -1,7 +1,7 @@
 /**
  * bench-schedule.js
  *
- * /bench: posts the "Group comp and absences" embed (Week | Tuesday |
+ * /bench: posts the "Bench and absences" embed (Week | Tuesday |
  * Wednesday) and keeps it updated from the Precision Forever Organizer sheet.
  * The bot edits the same message on every update instead of posting a new one.
  *
@@ -163,7 +163,7 @@ async function loadWeeks() {
 
 function buildEmbed(weeks) {
   const embed = new EmbedBuilder()
-    .setTitle('Group comp and absences')
+    .setTitle('Bench and absences')
     .setColor(0x7f77dd)
     .setFooter({ text: 'Last updated' })
     .setTimestamp();
@@ -257,7 +257,7 @@ function attachBenchSchedule(client) {
 
 const benchCommand = new SlashCommandBuilder()
   .setName('bench')
-  .setDescription('Group comp and absences embed')
+  .setDescription('Bench and absences embed')
   .addSubcommand((sub) =>
     sub.setName('post').setDescription('Post the schedule in this channel'),
   )
