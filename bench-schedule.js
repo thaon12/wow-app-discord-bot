@@ -16,8 +16,7 @@
  * Reads column AC of the Bench-Tue and Bench-Wed tabs, which already hold each
  * week's line, e.g. "12/8 - 12/14    Dante One (absent)    **(volunteer)**".
  * Weeks are matched between the two tabs by their date range. Weeks that have
- * already ended are hidden, and at most 8 weeks are shown (Discord allows 25
- * fields per embed, each week uses 3).
+ * already ended are hidden, and the next 4 weeks are shown.
  *
  * .env settings (the tabs' "Publish to web" CSV links, kept out of GitHub):
  *   SCHEDULE_TUE_CSV_URL  Bench-Tue link
@@ -36,8 +35,12 @@ const WED_URL = process.env.SCHEDULE_WED_CSV_URL;
 const CONFIG_FILE = path.join(__dirname, 'bench-config.json');
 const DEFAULT_HOURS = 24;
 const LINE_COLUMN = 28; // column AC
-const MAX_WEEKS = 8;
-const BLANK = '​';
+const MAX_WEEKS = 4;
+const BLANK = '\u200b';
+// Discord doesn't allow setting the space between columns, so the Mon/Wed
+// column gets indented with em spaces. The zero-width space in front keeps
+// Discord from trimming them off.
+const COLUMN_GAP = '\u200b\u2003\u2003';
 const HOUR_MS = 60 * 60 * 1000;
 const WEEK_PATTERN = /^\d{1,2}\/\d{1,2}\s*-\s*\d{1,2}\/\d{1,2}$/;
 
@@ -178,7 +181,7 @@ function buildEmbed(weeks) {
     fields.push(
       { name: first ? 'Week' : BLANK, value: w.week, inline: true },
       { name: first ? 'Tue/Thu' : BLANK, value: w.tue.join('\n') || '-', inline: true },
-      { name: first ? 'Mon/Wed' : BLANK, value: w.wed.join('\n') || '-', inline: true },
+      { name: first ? `${COLUMN_GAP}Mon/Wed` : BLANK, value: (w.wed.length ? w.wed : ['-']).map((n) => COLUMN_GAP + n).join('\n'), inline: true },
     );
   });
   return embed.addFields(fields);
