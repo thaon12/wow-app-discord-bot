@@ -1,8 +1,8 @@
 /**
  * bench-schedule.js
  *
- * /bench: posts the "Bench and absences" embed (Week | Tuesday |
- * Wednesday) and keeps it updated from the Precision Forever Organizer sheet.
+ * /bench: posts the "Bench and absences" embed (Week | Tue/Thu |
+ * Mon/Wed) and keeps it updated from the Precision Forever Organizer sheet.
  * The bot edits the same message on every update instead of posting a new one.
  *
  *   /bench post                 posts the embed in the channel you run it in
@@ -177,8 +177,8 @@ function buildEmbed(weeks) {
     const first = i === 0;
     fields.push(
       { name: first ? 'Week' : BLANK, value: w.week, inline: true },
-      { name: first ? 'Tuesday' : BLANK, value: w.tue.join('\n') || '-', inline: true },
-      { name: first ? 'Wednesday' : BLANK, value: w.wed.join('\n') || '-', inline: true },
+      { name: first ? 'Tue/Thu' : BLANK, value: w.tue.join('\n') || '-', inline: true },
+      { name: first ? 'Mon/Wed' : BLANK, value: w.wed.join('\n') || '-', inline: true },
     );
   });
   return embed.addFields(fields);
