@@ -19,8 +19,9 @@
  * already ended are hidden, and at most 8 weeks are shown (Discord allows 25
  * fields per embed, each week uses 3).
  *
- * The sheet links below are the tabs' "Publish to web" CSV links. Set
- * SCHEDULE_TUE_CSV_URL / SCHEDULE_WED_CSV_URL in .env to override them.
+ * .env settings (the tabs' "Publish to web" CSV links, kept out of GitHub):
+ *   SCHEDULE_TUE_CSV_URL  Bench-Tue link
+ *   SCHEDULE_WED_CSV_URL  Bench-Wed link
  *
  * Needs Node 18 or newer (uses the built-in fetch).
  */
@@ -29,12 +30,8 @@ const fs = require('fs');
 const path = require('path');
 const { EmbedBuilder, SlashCommandBuilder, MessageFlags } = require('discord.js');
 
-const TUE_URL =
-  process.env.SCHEDULE_TUE_CSV_URL ||
-  'https://docs.google.com/spreadsheets/d/e/2PACX-1vTbUJSyTCVmMSkpe1Iz7kCQMLl87jA_vz6EUPV62EY-TsAQqZpWumtsKZC8MBaxBCwtp_LOWPhvD8t9/pub?gid=1471804952&single=true&output=csv';
-const WED_URL =
-  process.env.SCHEDULE_WED_CSV_URL ||
-  'https://docs.google.com/spreadsheets/d/e/2PACX-1vTbUJSyTCVmMSkpe1Iz7kCQMLl87jA_vz6EUPV62EY-TsAQqZpWumtsKZC8MBaxBCwtp_LOWPhvD8t9/pub?gid=1761708812&single=true&output=csv';
+const TUE_URL = process.env.SCHEDULE_TUE_CSV_URL;
+const WED_URL = process.env.SCHEDULE_WED_CSV_URL;
 
 const CONFIG_FILE = path.join(__dirname, 'bench-config.json');
 const DEFAULT_HOURS = 24;
@@ -247,6 +244,9 @@ function scheduleNext(client, guildId) {
 }
 
 function attachBenchSchedule(client) {
+  if (!TUE_URL || !WED_URL) {
+    console.log('[bench] SCHEDULE_TUE_CSV_URL or SCHEDULE_WED_CSV_URL missing from .env, /bench won\'t be able to read the sheet');
+  }
   client.once('ready', () => {
     // Pick up where each server left off. Anything overdue updates right away.
     for (const guildId of Object.keys(loadConfig())) scheduleNext(client, guildId);
@@ -284,6 +284,14 @@ async function handleBenchCommand(interaction) {
   const isOfficer = process.env.OFFICER_ROLE_ID && member.roles.cache.has(process.env.OFFICER_ROLE_ID);
   if (!isGM && !isOfficer) {
     await interaction.reply({ content: '❌ Only GMs and Officers can run this command.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+
+  if (!TUE_URL || !WED_URL) {
+    await interaction.reply({
+      content: '❌ The sheet links are missing. Add SCHEDULE_TUE_CSV_URL and SCHEDULE_WED_CSV_URL to the bot\'s .env and restart it.',
+      flags: MessageFlags.Ephemeral,
+    });
     return;
   }
 
