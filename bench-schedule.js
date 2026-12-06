@@ -37,8 +37,8 @@ const DEFAULT_HOURS = 24;
 const LINE_COLUMN = 28; // column AC
 const MAX_WEEKS = 4;
 const BLANK = '\u200b';
-// Discord doesn't allow setting the space between columns, so the Mon/Wed
-// column gets indented with em spaces. The zero-width space in front keeps
+// Discord doesn't allow setting the space between columns, so the Tue/Thu
+// and Mon/Wed columns get indented with em spaces. The zero-width space in front keeps
 // Discord from trimming them off.
 const COLUMN_GAP = '\u200b\u2003\u2003';
 const HOUR_MS = 60 * 60 * 1000;
@@ -180,7 +180,7 @@ function buildEmbed(weeks) {
     const first = i === 0;
     fields.push(
       { name: first ? 'Week' : BLANK, value: w.week, inline: true },
-      { name: first ? 'Tue/Thu' : BLANK, value: w.tue.join('\n') || '-', inline: true },
+      { name: first ? `${COLUMN_GAP}Tue/Thu` : BLANK, value: (w.tue.length ? w.tue : ['-']).map((n) => COLUMN_GAP + n).join('\n'), inline: true },
       { name: first ? `${COLUMN_GAP}Mon/Wed` : BLANK, value: (w.wed.length ? w.wed : ['-']).map((n) => COLUMN_GAP + n).join('\n'), inline: true },
     );
   });
