@@ -17,7 +17,8 @@
  * GMs and Officers can run it. Settings are saved per server in
  * bench-config.json (next to this file, gitignored) so they survive restarts.
  *
- * Reads column AC of the Bench-Tue and Bench-Wed tabs, which already hold each
+ * Reads columns AC (week line) and AD (special note, shown as typed under the
+ * names) of the Bench-Tue and Bench-Wed tabs, which already hold each
  * week's line, e.g. "12/8 - 12/14    Dante One (absent)    **(volunteer)**".
  * Weeks are matched between the two tabs by their date range. Weeks that have
  * already ended are hidden, and the next 4 weeks are shown.
@@ -41,6 +42,7 @@ const DEFAULT_HOURS = 24;
 const DEFAULT_TITLE = 'Bench and absences';
 const DEFAULT_FOOTER = 'Last updated';
 const LINE_COLUMN = 28; // column AC
+const NOTE_COLUMN = 29; // column AD, special note shown under the names
 const MAX_WEEKS = 4;
 const BLANK = '\u200b';
 // Discord doesn't allow setting the space between columns, so the Tue/Thu
@@ -143,6 +145,10 @@ async function loadTab(url) {
     const parsed = splitLine(r[LINE_COLUMN] ?? '');
     if (!parsed || seen.has(parsed.week)) continue;
     seen.add(parsed.week);
+    // The note shows as typed, so any formatting (like *italics*) comes from
+    // the cell. Each line of the note becomes its own line in the embed.
+    const noteLines = (r[NOTE_COLUMN] ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    parsed.names.push(...noteLines);
     weeks.push(parsed);
   }
   return weeks;
