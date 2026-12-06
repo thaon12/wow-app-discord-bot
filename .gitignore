@@ -1,3 +1,5 @@
 node_modules/
 .env
 archive-config.json
+bench-config.json
+bench-config.json.tmp
