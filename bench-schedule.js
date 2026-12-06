@@ -135,7 +135,11 @@ function splitLine(line) {
 
 // Returns the tab's weeks in sheet order, as { week, names }.
 async function loadTab(url) {
-  const res = await fetch(url);
+  // Google serves published sheets from several cached copies, and they don't
+  // all update at the same moment. A unique value on the end of the link and
+  // a no-cache header ask for a fresh copy every time.
+  const fresh = `${url}${url.includes('?') ? '&' : '?'}nocache=${Date.now()}`;
+  const res = await fetch(fresh, { headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' } });
   if (!res.ok) throw new Error(`Sheet fetch failed: ${res.status} ${res.statusText}`);
   const rows = parseCsv(await res.text());
 
@@ -221,7 +225,18 @@ async function fetchSavedMessage(client, cfg) {
 
 // Edits the saved message with fresh sheet data. Returns false if there's no
 // saved message to edit (never posted, or it was deleted).
-async function refreshGuild(client, guildId) {
+const refreshQueue = new Map(); // guildId -> promise of the last refresh
+
+// Runs refreshes for a server one at a time, so a slow older refresh can't
+// finish after a newer one and put old data back on the embed.
+function refreshGuild(client, guildId) {
+  const prev = refreshQueue.get(guildId) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(() => doRefresh(client, guildId));
+  refreshQueue.set(guildId, next);
+  return next;
+}
+
+async function doRefresh(client, guildId) {
   const cfg = loadConfig()[guildId];
   const msg = await fetchSavedMessage(client, cfg);
   if (!msg) return false;
