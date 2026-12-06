@@ -1,0 +1,343 @@
+/**
+ * bench-schedule.js
+ *
+ * /bench: posts the "Group comp and absences" embed (Week | Tuesday |
+ * Wednesday) and keeps it updated from the Precision Forever Organizer sheet.
+ * The bot edits the same message on every update instead of posting a new one.
+ *
+ *   /bench post                 posts the embed in the channel you run it in
+ *                                  (removes the old one if it was posted elsewhere)
+ *   /bench frequency hours:24   how often it updates, 1 to 168 hours
+ *   /bench refresh              updates it right now
+ *
+ * GMs and Officers can run it. Settings are saved per server in
+ * bench-config.json (next to this file, gitignored) so they survive restarts.
+ *
+ * Reads column AC of the Bench-Tue and Bench-Wed tabs, which already hold each
+ * week's line, e.g. "12/8 - 12/14    Dante One (absent)    **(volunteer)**".
+ * Weeks are matched between the two tabs by their date range. Weeks that have
+ * already ended are hidden, and at most 8 weeks are shown (Discord allows 25
+ * fields per embed, each week uses 3).
+ *
+ * The sheet links below are the tabs' "Publish to web" CSV links. Set
+ * SCHEDULE_TUE_CSV_URL / SCHEDULE_WED_CSV_URL in .env to override them.
+ *
+ * Needs Node 18 or newer (uses the built-in fetch).
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { EmbedBuilder, SlashCommandBuilder, MessageFlags } = require('discord.js');
+
+const TUE_URL =
+  process.env.SCHEDULE_TUE_CSV_URL ||
+  'https://docs.google.com/spreadsheets/d/e/2PACX-1vTbUJSyTCVmMSkpe1Iz7kCQMLl87jA_vz6EUPV62EY-TsAQqZpWumtsKZC8MBaxBCwtp_LOWPhvD8t9/pub?gid=1471804952&single=true&output=csv';
+const WED_URL =
+  process.env.SCHEDULE_WED_CSV_URL ||
+  'https://docs.google.com/spreadsheets/d/e/2PACX-1vTbUJSyTCVmMSkpe1Iz7kCQMLl87jA_vz6EUPV62EY-TsAQqZpWumtsKZC8MBaxBCwtp_LOWPhvD8t9/pub?gid=1761708812&single=true&output=csv';
+
+const CONFIG_FILE = path.join(__dirname, 'bench-config.json');
+const DEFAULT_HOURS = 24;
+const LINE_COLUMN = 28; // column AC
+const MAX_WEEKS = 8;
+const BLANK = '​';
+const HOUR_MS = 60 * 60 * 1000;
+const WEEK_PATTERN = /^\d{1,2}\/\d{1,2}\s*-\s*\d{1,2}\/\d{1,2}$/;
+
+// ─── Config ──────────────────────────────────────────────────────────────────
+
+function loadConfig() {
+  try {
+    return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+  } catch (err) {
+    if (err.code !== 'ENOENT') console.error('Could not read bench-config.json:', err);
+    return {};
+  }
+}
+
+function saveConfig(config) {
+  // Write to a temp file first, then rename, so a crash mid-write can't leave
+  // a half-written config behind.
+  const tmp = `${CONFIG_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(config, null, 2));
+  fs.renameSync(tmp, CONFIG_FILE);
+}
+
+function updateGuildConfig(guildId, changes) {
+  const config = loadConfig();
+  config[guildId] = { ...config[guildId], ...changes };
+  saveConfig(config);
+  return config[guildId];
+}
+
+// ─── CSV ─────────────────────────────────────────────────────────────────────
+
+// Small CSV parser that handles quoted cells with commas or line breaks.
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') inQuotes = false;
+      else cell += ch;
+    } else if (ch === '"') inQuotes = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell); rows.push(row); row = []; cell = '';
+    } else cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+// ─── Dates ───────────────────────────────────────────────────────────────────
+
+// Turns the end of "12/29 - 1/4" into a Date, picking the year closest to today
+// so weeks that cross New Year work without a year in the sheet.
+function weekEndDate(weekText, today = new Date()) {
+  const end = weekText.split('-').pop().trim();
+  const m = end.match(/^(\d{1,2})\/(\d{1,2})/);
+  if (!m) return null;
+
+  const month = Number(m[1]) - 1;
+  const day = Number(m[2]);
+  let best = null;
+  for (const year of [today.getFullYear() - 1, today.getFullYear(), today.getFullYear() + 1]) {
+    const d = new Date(year, month, day, 23, 59, 59);
+    if (!best || Math.abs(d - today) < Math.abs(best - today)) best = d;
+  }
+  return best;
+}
+
+// ─── Data ────────────────────────────────────────────────────────────────────
+
+// Splits "12/8 - 12/14    Dante One (absent)    **(volunteer)**" into the week
+// and the names. The pieces are separated by tabs or runs of spaces.
+function splitLine(line) {
+  const parts = line.split(/\t+|\s{2,}/).map((s) => s.trim()).filter(Boolean);
+  if (!parts.length || !WEEK_PATTERN.test(parts[0])) return null;
+  return { week: parts[0], names: parts.slice(1) };
+}
+
+// Returns the tab's weeks in sheet order, as { week, names }.
+async function loadTab(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Sheet fetch failed: ${res.status} ${res.statusText}`);
+  const rows = parseCsv(await res.text());
+
+  const seen = new Set();
+  const weeks = [];
+  for (const r of rows) {
+    const parsed = splitLine(r[LINE_COLUMN] ?? '');
+    if (!parsed || seen.has(parsed.week)) continue;
+    seen.add(parsed.week);
+    weeks.push(parsed);
+  }
+  return weeks;
+}
+
+async function loadWeeks() {
+  const [tue, wed] = await Promise.all([loadTab(TUE_URL), loadTab(WED_URL)]);
+  const tueByWeek = new Map(tue.map((w) => [w.week, w.names]));
+  const wedByWeek = new Map(wed.map((w) => [w.week, w.names]));
+  const now = new Date();
+
+  // Use the Tuesday tab's week order, and add any Wednesday-only weeks after.
+  const order = [...tueByWeek.keys(), ...[...wedByWeek.keys()].filter((wk) => !tueByWeek.has(wk))];
+
+  return order
+    .filter((wk) => {
+      const end = weekEndDate(wk, now);
+      return end && end >= now; // upcoming only
+    })
+    .slice(0, MAX_WEEKS)
+    .map((wk) => ({
+      week: wk,
+      tue: tueByWeek.get(wk) ?? [],
+      wed: wedByWeek.get(wk) ?? [],
+    }));
+}
+
+function buildEmbed(weeks) {
+  const embed = new EmbedBuilder()
+    .setTitle('Group comp and absences')
+    .setColor(0x7f77dd)
+    .setFooter({ text: 'Last updated' })
+    .setTimestamp();
+
+  if (!weeks.length) {
+    return embed.setDescription('No upcoming weeks in the sheet.');
+  }
+
+  const fields = [];
+  weeks.forEach((w, i) => {
+    const first = i === 0;
+    fields.push(
+      { name: first ? 'Week' : BLANK, value: w.week, inline: true },
+      { name: first ? 'Tuesday' : BLANK, value: w.tue.join('\n') || '-', inline: true },
+      { name: first ? 'Wednesday' : BLANK, value: w.wed.join('\n') || '-', inline: true },
+    );
+  });
+  return embed.addFields(fields);
+}
+
+// ─── Message ─────────────────────────────────────────────────────────────────
+
+async function fetchSavedMessage(client, cfg) {
+  if (!cfg?.channelId || !cfg?.messageId) return null;
+  try {
+    const channel = await client.channels.fetch(cfg.channelId);
+    return await channel.messages.fetch(cfg.messageId);
+  } catch {
+    return null;
+  }
+}
+
+// Edits the saved message with fresh sheet data. Returns false if there's no
+// saved message to edit (never posted, or it was deleted).
+async function refreshGuild(client, guildId) {
+  const cfg = loadConfig()[guildId];
+  const msg = await fetchSavedMessage(client, cfg);
+  if (!msg) return false;
+
+  const embed = buildEmbed(await loadWeeks());
+  await msg.edit({ embeds: [embed] });
+  updateGuildConfig(guildId, { lastUpdated: Date.now() });
+  console.log(`[bench] Updated schedule embed in guild ${guildId}`);
+  return true;
+}
+
+// ─── Timer ───────────────────────────────────────────────────────────────────
+
+const timers = new Map(); // guildId -> timeout
+
+function scheduleNext(client, guildId) {
+  clearTimeout(timers.get(guildId));
+
+  const cfg = loadConfig()[guildId];
+  if (!cfg?.messageId) return;
+
+  const hours = cfg.frequencyHours ?? DEFAULT_HOURS;
+  const last = cfg.lastUpdated ?? 0;
+  const wait = Math.max(0, last + hours * HOUR_MS - Date.now());
+
+  timers.set(
+    guildId,
+    setTimeout(async () => {
+      try {
+        const ok = await refreshGuild(client, guildId);
+        if (!ok) {
+          console.log(`[bench] Schedule message in guild ${guildId} is gone, stopping updates until /bench post`);
+          return;
+        }
+      } catch (err) {
+        console.error('[bench]', err);
+        // Try again in an hour instead of waiting a full cycle.
+        updateGuildConfig(guildId, { lastUpdated: Date.now() - (hours - 1) * HOUR_MS });
+      }
+      scheduleNext(client, guildId);
+    }, wait),
+  );
+}
+
+function attachBenchSchedule(client) {
+  client.once('ready', () => {
+    // Pick up where each server left off. Anything overdue updates right away.
+    for (const guildId of Object.keys(loadConfig())) scheduleNext(client, guildId);
+  });
+}
+
+// ─── /bench ──────────────────────────────────────────────────────────────────
+
+const benchCommand = new SlashCommandBuilder()
+  .setName('bench')
+  .setDescription('Group comp and absences embed')
+  .addSubcommand((sub) =>
+    sub.setName('post').setDescription('Post the schedule in this channel'),
+  )
+  .addSubcommand((sub) =>
+    sub
+      .setName('frequency')
+      .setDescription('Set how often the schedule updates')
+      .addIntegerOption((opt) =>
+        opt
+          .setName('hours')
+          .setDescription('Hours between updates (1 to 168)')
+          .setMinValue(1)
+          .setMaxValue(168)
+          .setRequired(true),
+      ),
+  )
+  .addSubcommand((sub) =>
+    sub.setName('refresh').setDescription('Update the schedule now'),
+  );
+
+async function handleBenchCommand(interaction) {
+  const member = interaction.member;
+  const isGM = process.env.GM_ROLE_ID && member.roles.cache.has(process.env.GM_ROLE_ID);
+  const isOfficer = process.env.OFFICER_ROLE_ID && member.roles.cache.has(process.env.OFFICER_ROLE_ID);
+  if (!isGM && !isOfficer) {
+    await interaction.reply({ content: '❌ Only GMs and Officers can run this command.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+
+  const { client, guildId } = interaction;
+  const sub = interaction.options.getSubcommand();
+
+  // Reading the sheet can take a few seconds, so acknowledge first.
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  try {
+    if (sub === 'post') {
+      const embed = buildEmbed(await loadWeeks());
+      const old = await fetchSavedMessage(client, loadConfig()[guildId]);
+      const msg = await interaction.channel.send({ embeds: [embed] });
+      if (old) await old.delete().catch(() => {});
+
+      const cfg = updateGuildConfig(guildId, {
+        channelId: msg.channelId,
+        messageId: msg.id,
+        lastUpdated: Date.now(),
+      });
+      scheduleNext(client, guildId);
+      await interaction.editReply(
+        `✅ Schedule posted. It updates every **${cfg.frequencyHours ?? DEFAULT_HOURS}** hours.` +
+          (old ? ' The old one was removed.' : ''),
+      );
+      return;
+    }
+
+    if (sub === 'frequency') {
+      const hours = interaction.options.getInteger('hours', true);
+      const cfg = updateGuildConfig(guildId, { frequencyHours: hours });
+      scheduleNext(client, guildId);
+      await interaction.editReply(
+        cfg.messageId
+          ? `✅ The schedule now updates every **${hours}** hours.`
+          : `✅ Saved: every **${hours}** hours. Run \`/bench post\` in a channel to start it.`,
+      );
+      return;
+    }
+
+    if (sub === 'refresh') {
+      const ok = await refreshGuild(client, guildId);
+      if (!ok) {
+        await interaction.editReply('❌ No schedule is posted yet, or it was deleted. Run `/bench post` in a channel first.');
+        return;
+      }
+      scheduleNext(client, guildId); // restart the countdown from now
+      await interaction.editReply('✅ Schedule updated.');
+    }
+  } catch (err) {
+    console.error('[bench]', err);
+    await interaction.editReply("❌ Couldn't read the sheet. Check the bot's logs with `pm2 logs discord-bot`.");
+  }
+}
+
+module.exports = { attachBenchSchedule, benchCommand, handleBenchCommand, loadWeeks, buildEmbed };

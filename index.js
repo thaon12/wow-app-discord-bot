@@ -20,6 +20,7 @@ const { attachStarTracker, handleStarsCommand } = require('./star-tracker');
 const { attachMemberLog } = require('./member-log');
 const { attachOutboxNotifier } = require('./outbox-notifier');
 const { handleArchiveCategoryCommand, getArchiveCategoryId } = require('./archive-config');
+const { attachBenchSchedule, handleBenchCommand } = require('./bench-schedule');
 
 const client = new Client({
   intents: [
@@ -40,6 +41,7 @@ const client = new Client({
 attachStarTracker(client);
 attachMemberLog(client);
 attachOutboxNotifier(client);
+attachBenchSchedule(client);
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -137,6 +139,12 @@ client.on('interactionCreate', async (interaction) => {
   // /stars — star given/received counts
   if (interaction.isChatInputCommand() && interaction.commandName === 'stars') {
     await handleStarsCommand(interaction);
+    return;
+  }
+
+  // /bench — post and update the group comp and absences embed
+  if (interaction.isChatInputCommand() && interaction.commandName === 'bench') {
+    await handleBenchCommand(interaction);
     return;
   }
 });

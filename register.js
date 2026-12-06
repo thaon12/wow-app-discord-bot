@@ -8,6 +8,7 @@
 const { REST, Routes, SlashCommandBuilder } = require('discord.js');
 const { starsCommand } = require('./star-tracker');
 const { archiveCategoryCommand } = require('./archive-config');
+const { benchCommand } = require('./bench-schedule');
 require('dotenv').config();
 
 const commands = [
@@ -37,6 +38,7 @@ const commands = [
     ),
   starsCommand,
   archiveCategoryCommand,
+  benchCommand,
 ].map((cmd) => cmd.toJSON());
 
 const rest = new REST({ version: '10' }).setToken(process.env.BOT_TOKEN);
