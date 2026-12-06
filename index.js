@@ -142,7 +142,7 @@ client.on('interactionCreate', async (interaction) => {
     return;
   }
 
-  // /bench — post and update the group comp and absences embed
+  // /bench — post and update the bench and absences embed
   if (interaction.isChatInputCommand() && interaction.commandName === 'bench') {
     await handleBenchCommand(interaction);
     return;
