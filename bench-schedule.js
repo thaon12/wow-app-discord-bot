@@ -9,6 +9,10 @@
  *                                  (removes the old one if it was posted elsewhere)
  *   /bench frequency hours:24   how often it updates, 1 to 168 hours
  *   /bench refresh              updates it right now
+ *   /bench embed title:... subheader:... footer:...
+ *                               changes any of the three; type "reset" to go
+ *                               back to the default (or remove the subheader)
+ * Type \n in the text to start a new line.
  *
  * GMs and Officers can run it. Settings are saved per server in
  * bench-config.json (next to this file, gitignored) so they survive restarts.
@@ -34,6 +38,8 @@ const WED_URL = process.env.SCHEDULE_WED_CSV_URL;
 
 const CONFIG_FILE = path.join(__dirname, 'bench-config.json');
 const DEFAULT_HOURS = 24;
+const DEFAULT_TITLE = 'Bench and absences';
+const DEFAULT_FOOTER = 'Last updated';
 const LINE_COLUMN = 28; // column AC
 const MAX_WEEKS = 4;
 const BLANK = '\u200b';
@@ -164,16 +170,24 @@ async function loadWeeks() {
     }));
 }
 
-function buildEmbed(weeks) {
+// cfg holds the server's saved title, subheader and footer (see /bench embed).
+function buildEmbed(weeks, cfg = {}) {
   const embed = new EmbedBuilder()
-    .setTitle('Bench and absences')
+    .setTitle(cfg.title || DEFAULT_TITLE)
     .setColor(0x7f77dd)
-    .setFooter({ text: 'Last updated' })
     .setTimestamp();
+
+  // The zero-width line at the top of the footer adds a little space between
+  // the list and the footer.
+  const footer = cfg.footer ?? DEFAULT_FOOTER;
+  embed.setFooter({ text: `${BLANK}\n${footer || BLANK}` });
 
   if (!weeks.length) {
     return embed.setDescription('No upcoming weeks in the sheet.');
   }
+
+  // Same idea under the subheader: an empty line before the list starts.
+  if (cfg.subheader) embed.setDescription(`${cfg.subheader}\n${BLANK}`);
 
   const fields = [];
   weeks.forEach((w, i) => {
@@ -206,7 +220,7 @@ async function refreshGuild(client, guildId) {
   const msg = await fetchSavedMessage(client, cfg);
   if (!msg) return false;
 
-  const embed = buildEmbed(await loadWeeks());
+  const embed = buildEmbed(await loadWeeks(), cfg);
   await msg.edit({ embeds: [embed] });
   updateGuildConfig(guildId, { lastUpdated: Date.now() });
   console.log(`[bench] Updated schedule embed in guild ${guildId}`);
@@ -279,6 +293,20 @@ const benchCommand = new SlashCommandBuilder()
   )
   .addSubcommand((sub) =>
     sub.setName('refresh').setDescription('Update the schedule now'),
+  )
+  .addSubcommand((sub) =>
+    sub
+      .setName('embed')
+      .setDescription('Change the title, subheader or footer (fill in any of them)')
+      .addStringOption((opt) =>
+        opt.setName('title').setDescription('New title, or "reset"').setMaxLength(256),
+      )
+      .addStringOption((opt) =>
+        opt.setName('subheader').setDescription('Text under the title, or "reset" to remove it').setMaxLength(1000),
+      )
+      .addStringOption((opt) =>
+        opt.setName('footer').setDescription('New footer, or "reset"').setMaxLength(200),
+      ),
   );
 
 async function handleBenchCommand(interaction) {
@@ -306,7 +334,7 @@ async function handleBenchCommand(interaction) {
 
   try {
     if (sub === 'post') {
-      const embed = buildEmbed(await loadWeeks());
+      const embed = buildEmbed(await loadWeeks(), loadConfig()[guildId]);
       const old = await fetchSavedMessage(client, loadConfig()[guildId]);
       const msg = await interaction.channel.send({ embeds: [embed] });
       if (old) await old.delete().catch(() => {});
@@ -333,6 +361,39 @@ async function handleBenchCommand(interaction) {
           ? `✅ The schedule now updates every **${hours}** hours.`
           : `✅ Saved: every **${hours}** hours. Run \`/bench post\` in a channel to start it.`,
       );
+      return;
+    }
+
+    if (sub === 'embed') {
+      const defaults = { title: `"${DEFAULT_TITLE}"`, subheader: 'removed', footer: `"${DEFAULT_FOOTER}"` };
+      const labels = { title: 'Title', subheader: 'Subheader', footer: 'Footer' };
+      const changes = {};
+      const notes = [];
+
+      for (const key of ['title', 'subheader', 'footer']) {
+        const raw = interaction.options.getString(key);
+        if (raw === null) continue; // not filled in, leave it as is
+        // Typing \n in the text makes a new line.
+        const text = raw.replace(/\\n/g, '\n').trim();
+        if (!text || text.toLowerCase() === 'reset') {
+          changes[key] = null;
+          notes.push(key === 'subheader' ? 'Subheader removed' : `${labels[key]} reset to ${defaults[key]}`);
+        } else {
+          changes[key] = text;
+          notes.push(`${labels[key]} set`);
+        }
+      }
+
+      if (!notes.length) {
+        await interaction.editReply('Fill in at least one of `title`, `subheader` or `footer`.');
+        return;
+      }
+
+      updateGuildConfig(guildId, changes);
+      const ok = await refreshGuild(client, guildId);
+      if (ok) scheduleNext(client, guildId);
+      const note = `✅ ${notes.join(', ')}.`;
+      await interaction.editReply(ok ? note : `${note} It'll show once you run \`/bench post\`.`);
       return;
     }
 
