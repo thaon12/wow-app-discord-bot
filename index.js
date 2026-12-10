@@ -6,6 +6,9 @@ const {
   ButtonBuilder,
   ButtonStyle,
   ModalBuilder,
+  LabelBuilder,
+  CheckboxGroupBuilder,
+  CheckboxGroupOptionBuilder,
   TextInputBuilder,
   TextInputStyle,
   PermissionFlagsBits,
@@ -52,6 +55,13 @@ const ARCHIVE_BUTTON_ID = 'archive_ticket';
 const REOPEN_BUTTON_ID_PREFIX = 'reopen_ticket_';
 const CLOSE_CONFIRM_BUTTON_ID = 'close_confirm';
 const CLOSE_CANCEL_BUTTON_ID = 'close_cancel';
+
+// Raid groups offered on the application. Discord timestamps don't render
+// inside popup forms, so the times are plain text.
+const RAID_GROUPS = {
+  tue_thu: { name: 'Tuesday + Thursday', times: '7-10p PST (9p-12a ST)' },
+  mon_wed: { name: 'Wednesday + Monday', times: '7-10p PST (9p-12a ST)' },
+};
 
 // ─── Ready ───────────────────────────────────────────────────────────────────
 
@@ -183,14 +193,24 @@ async function handleApplyButton(interaction) {
 
   const nameClassSpec = new TextInputBuilder()
     .setCustomId('name_class_spec')
-    .setLabel('Your name, class, and spec.')
     .setStyle(TextInputStyle.Short)
     .setRequired(true)
     .setPlaceholder('e.g. Soggy, Druid, Resto');
 
+  // Checkboxes: pick one or both groups
+  const raidGroup = new CheckboxGroupBuilder()
+    .setCustomId('raid_group')
+    .setRequired(true)
+    .setMinValues(1)
+    .setMaxValues(Object.keys(RAID_GROUPS).length)
+    .addOptions(
+      Object.entries(RAID_GROUPS).map(([value, g]) =>
+        new CheckboxGroupOptionBuilder().setLabel(`${g.name}: ${g.times}`).setValue(value)
+      )
+    );
+
   const experience = new TextInputBuilder()
     .setCustomId('experience')
-    .setLabel('Please describe your experience with WoW.')
     .setStyle(TextInputStyle.Paragraph)
     .setRequired(true)
     .setMaxLength(1018)
@@ -198,16 +218,18 @@ async function handleApplyButton(interaction) {
 
   const warcraftlogs = new TextInputBuilder()
     .setCustomId('warcraftlogs')
-    .setLabel('Link to any relevant warcraftlogs.')
     .setStyle(TextInputStyle.Paragraph)
     .setRequired(false)
     .setMaxLength(1018)
     .setPlaceholder('https://www.warcraftlogs.com/...');
 
-  modal.addComponents(
-    new ActionRowBuilder().addComponents(nameClassSpec),
-    new ActionRowBuilder().addComponents(experience),
-    new ActionRowBuilder().addComponents(warcraftlogs),
+  modal.addLabelComponents(
+    new LabelBuilder().setLabel('Your name, class, and spec.').setTextInputComponent(nameClassSpec),
+    new LabelBuilder()
+      .setLabel('Which group are you applying for?')
+      .setCheckboxGroupComponent(raidGroup),
+    new LabelBuilder().setLabel('Please describe your experience with WoW.').setTextInputComponent(experience),
+    new LabelBuilder().setLabel('Link to any relevant warcraftlogs.').setTextInputComponent(warcraftlogs),
   );
 
   await interaction.showModal(modal);
@@ -222,6 +244,10 @@ async function handleModalSubmit(interaction) {
   const applicant = interaction.user;
 
   const nameClassSpec = interaction.fields.getTextInputValue('name_class_spec');
+  const groupText = interaction.fields.getCheckboxGroup('raid_group')
+    .map(key => RAID_GROUPS[key]?.name)
+    .filter(Boolean)
+    .join('\n') || 'Not provided';
   const experience = interaction.fields.getTextInputValue('experience');
   const warcraftlogs = interaction.fields.getTextInputValue('warcraftlogs') || 'Not provided';
 
@@ -281,6 +307,7 @@ async function handleModalSubmit(interaction) {
     .setColor(0x2b2d31)
     .addFields(
       { name: 'Your name, class, and spec.', value: `\`\`\`${truncate(nameClassSpec)}\`\`\`` },
+      { name: 'Which group are you applying for?', value: `\`\`\`${groupText}\`\`\`` },
       { name: 'Please describe your experience with WoW.', value: `\`\`\`${truncate(experience)}\`\`\`` },
       { name: 'Link to any relevant warcraftlogs.', value: `\`\`\`${truncate(warcraftlogs)}\`\`\`` },
     );
