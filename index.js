@@ -21,7 +21,7 @@ require('dotenv').config();
 
 const { attachStarTracker, handleStarsCommand } = require('./star-tracker');
 const { attachMemberLog } = require('./member-log');
-const { attachOutboxNotifier } = require('./outbox-notifier');
+const { attachOutboxNotifier, handleBankChannelCommand } = require('./outbox-notifier');
 const { handleArchiveCategoryCommand, getArchiveCategoryId } = require('./archive-config');
 const { attachBenchSchedule, handleBenchCommand } = require('./bench-schedule');
 
@@ -149,6 +149,12 @@ client.on('interactionCreate', async (interaction) => {
   // /stars — star given/received counts
   if (interaction.isChatInputCommand() && interaction.commandName === 'stars') {
     await handleStarsCommand(interaction);
+    return;
+  }
+
+  // /bank_channel — set where the 📤 guild bank reaction works
+  if (interaction.isChatInputCommand() && interaction.commandName === 'bank_channel') {
+    await handleBankChannelCommand(interaction);
     return;
   }
 
