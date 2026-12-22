@@ -8,6 +8,7 @@
 const { REST, Routes, SlashCommandBuilder } = require('discord.js');
 const { starsCommand } = require('./star-tracker');
 const { archiveCategoryCommand } = require('./archive-config');
+const { bankChannelCommand } = require('./outbox-notifier');
 const { benchCommand } = require('./bench-schedule');
 require('dotenv').config();
 
@@ -38,6 +39,7 @@ const commands = [
     ),
   starsCommand,
   archiveCategoryCommand,
+  bankChannelCommand,
   benchCommand,
 ].map((cmd) => cmd.toJSON());
 
