@@ -259,33 +259,7 @@ async function handleModalSubmit(interaction) {
 
   // Build permission overwrites
   // Default: deny everyone
-  const permissionOverwrites = [
-    {
-      id: guild.roles.everyone.id,
-      deny: [PermissionFlagsBits.ViewChannel],
-    },
-    // The applicant can see and send messages
-    {
-      id: applicant.id,
-      allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
-    },
-  ];
-
-  // GM role
-  if (process.env.GM_ROLE_ID) {
-    permissionOverwrites.push({
-      id: process.env.GM_ROLE_ID,
-      allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
-    });
-  }
-
-  // Officer role
-  if (process.env.OFFICER_ROLE_ID) {
-    permissionOverwrites.push({
-      id: process.env.OFFICER_ROLE_ID,
-      allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
-    });
-  }
+  const permissionOverwrites = ticketOverwrites(guild, applicant.id);
 
   // Use the name from the form (first word before comma), fall back to username
   const formName = nameClassSpec.split(',')[0].trim();
@@ -419,6 +393,27 @@ async function handleCloseTicket(interaction) {
   await interaction.deferUpdate();
 }
 
+// ─── Ticket permissions ───────────────────────────────────────────────────────
+
+/** Who can use an open application: the applicant, GM and Officer. */
+function ticketOverwrites(guild, applicantId) {
+  const allow = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory];
+  const overwrites = [{ id: guild.roles.everyone.id, type: 0, deny: [PermissionFlagsBits.ViewChannel] }];
+  if (applicantId) overwrites.push({ id: applicantId, type: 1, allow });
+  if (process.env.GM_ROLE_ID) overwrites.push({ id: process.env.GM_ROLE_ID, type: 0, allow });
+  if (process.env.OFFICER_ROLE_ID) {
+    // Officers can give out roles, but not edit who has access to the channel.
+    overwrites.push({ id: process.env.OFFICER_ROLE_ID, type: 0, allow, deny: [PermissionFlagsBits.ManageRoles] });
+  }
+  return overwrites;
+}
+
+/** True if the channel is in the configured archive, or any other category with "archive" in its name. */
+function isArchived(channel) {
+  if (!channel.parent) return false;
+  return channel.parentId === getArchiveCategoryId(channel.guild.id) || channel.parent.name.toLowerCase().includes('archive');
+}
+
 // ─── Reopen ticket ────────────────────────────────────────────────────────────
 
 async function handleReopenTicket(interaction) {
@@ -434,7 +429,10 @@ async function handleReopenTicket(interaction) {
   const applicantId = interaction.customId.slice(REOPEN_BUTTON_ID_PREFIX.length);
   const channel = interaction.channel;
 
-  if (applicantId) {
+  if (isArchived(channel)) {
+    // Archives are read only, so move it back out with normal application permissions.
+    await channel.edit({ parent: null, lockPermissions: false, permissionOverwrites: ticketOverwrites(channel.guild, applicantId) });
+  } else if (applicantId) {
     await channel.permissionOverwrites.edit(applicantId, {
       ViewChannel: true,
       SendMessages: true,
@@ -514,10 +512,22 @@ async function handleArchive(interaction) {
       archiveCategory = await guild.channels.create({
         name,
         type: ChannelType.GuildCategory,
+        // Same permissions as the configured archive, so the new one is private too.
+        permissionOverwrites: configured.permissionOverwrites.cache.map((o) => ({
+          id: o.id,
+          type: o.type,
+          allow: o.allow,
+          deny: o.deny,
+        })),
       });
     }
 
-    await channel.setParent(archiveCategory.id, { lockPermissions: false });
+    // Sync with the category, but only if it's hidden from @everyone. Otherwise the
+    // channel keeps its own permissions so an application is never made public.
+    const categoryIsPrivate = archiveCategory.permissionOverwrites.cache
+      .get(guild.roles.everyone.id)
+      ?.deny.has(PermissionFlagsBits.ViewChannel) ?? false;
+    await channel.setParent(archiveCategory.id, { lockPermissions: categoryIsPrivate });
     await interaction.deferUpdate();
   } catch (err) {
     console.error('Failed to archive channel:', err);
