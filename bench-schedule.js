@@ -42,9 +42,12 @@ const DEFAULT_FOOTER = 'Last updated';
 const MAX_WEEKS = 4;
 const BLANK = '\u200b';
 // Discord doesn't allow setting the space between columns, so the Tue/Thu
-// and Mon/Wed columns get indented with em spaces. The zero-width space in front keeps
-// Discord from trimming them off.
-const COLUMN_GAP = '\u200b\u2003\u2003';
+// and Mon/Wed columns get indented with an em space. The zero-width space in front keeps
+// Discord from trimming it off. A wider indent makes long names wrap.
+const COLUMN_GAP = '\u200b\u2003';
+// Longest "First Last (bench)" line that fits a column on desktop. Longer ones
+// get their last name cut to an initial, see fitName.
+const MAX_NAME_LINE = 30;
 const HOUR_MS = 60 * 60 * 1000;
 const WEEK_PATTERN = /^\d{1,2}\/\d{1,2}\s*-\s*\d{1,2}\/\d{1,2}$/;
 
@@ -158,6 +161,14 @@ async function loadWeeks() {
     }));
 }
 
+// Shortens "First Verylonglastname (bench)" to "First V. (bench)" when it would
+// wrap. Notes and anything else that isn't a name with a tag stay as typed.
+function fitName(line) {
+  if (line.length <= MAX_NAME_LINE) return line;
+  const m = line.match(/^(\S+)\s+(\S+)\s+(\([^()]+\))$/);
+  return m ? `${m[1]} ${[...m[2]][0]}. ${m[3]}` : line;
+}
+
 // cfg holds the server's saved title, subheader and footer (see /bench embed).
 function buildEmbed(weeks, cfg = {}) {
   const embed = new EmbedBuilder()
@@ -182,8 +193,8 @@ function buildEmbed(weeks, cfg = {}) {
     const first = i === 0;
     fields.push(
       { name: first ? 'Week' : BLANK, value: w.week, inline: true },
-      { name: first ? `${COLUMN_GAP}Tue/Thu` : BLANK, value: (w.tue.length ? w.tue : ['-']).map((n) => COLUMN_GAP + n).join('\n'), inline: true },
-      { name: first ? `${COLUMN_GAP}Mon/Wed` : BLANK, value: (w.wed.length ? w.wed : ['-']).map((n) => COLUMN_GAP + n).join('\n'), inline: true },
+      { name: first ? `${COLUMN_GAP}Tue/Thu` : BLANK, value: (w.tue.length ? w.tue : ['-']).map((n) => COLUMN_GAP + fitName(n)).join('\n'), inline: true },
+      { name: first ? `${COLUMN_GAP}Mon/Wed` : BLANK, value: (w.wed.length ? w.wed : ['-']).map((n) => COLUMN_GAP + fitName(n)).join('\n'), inline: true },
     );
   });
   return embed.addFields(fields);
